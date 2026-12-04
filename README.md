@@ -75,12 +75,12 @@ content: >-
   {% set a = states[e].attributes if states[e] else {} %}
   ### {{ a.date | default('') }}
 
-  **Mára kell:** {% if not a.due %}nincs{% endif %}
+  **Erre a napra kell:** {% if not a.due %}nincs{% endif %}
   {% for h in a.due | default([]) %}
   - **{{ h.subject_name }}:** {{ h.text | replace('\n', ' ') }}
   {% endfor %}
 
-  **Ma kapta:** {% if not a.given %}nincs{% endif %}
+  **Ezen a napon kapta:** {% if not a.given %}nincs{% endif %}
   {% for h in a.given | default([]) %}
   - **{{ h.subject_name }}** ({{ h.due_date }}-ra): {{ h.text | replace('\n', ' ') }}
   {% endfor %}
