@@ -8,5 +8,5 @@
   "iot_class": "cloud_polling",
   "issue_tracker": "https://github.com/W00D00/kreta-homeassistant/issues",
   "requirements": [],
-  "version": "2026.12.04.2"
+  "version": "2026.12.04.3"
 }

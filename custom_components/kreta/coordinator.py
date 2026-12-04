@@ -65,6 +65,7 @@ class KretaCoordinatorData:
 
 # Extra days past the timetable window to look for homework deadlines.
 HOMEWORK_EXTRA_DAYS = 28
+HOMEWORK_CHUNK_DAYS = 7
 
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
 
@@ -342,6 +343,35 @@ class KretaDataUpdateCoordinator(DataUpdateCoordinator[KretaCoordinatorData]):
             config_entry=config_entry,
         )
 
+    async def _async_get_later_homework(
+        self, week_end: date, known: list[HomeworkItem]
+    ) -> list[HomeworkItem]:
+        """Fetch homework due after the timetable window, best effort.
+
+        Kreta rejects long date ranges on HaziFeladatok, so the extra
+        horizon is fetched in short chunks, and a failing chunk is skipped
+        rather than failing the whole refresh.
+        """
+        seen = {item.uid for item in known if item.uid}
+        later: list[HomeworkItem] = []
+        chunk_start = week_end + timedelta(days=1)
+        horizon = week_end + timedelta(days=HOMEWORK_EXTRA_DAYS)
+        while chunk_start <= horizon:
+            chunk_end = min(chunk_start + timedelta(days=HOMEWORK_CHUNK_DAYS - 1), horizon)
+            try:
+                items = await self.client.async_get_homework(chunk_start, chunk_end)
+            except KretaApiError as err:
+                _LOGGER.debug("Skipping later homework %s → %s: %s", chunk_start, chunk_end, err)
+                items = []
+            for item in items:
+                if item.uid and item.uid in seen:
+                    continue
+                if item.uid:
+                    seen.add(item.uid)
+                later.append(item)
+            chunk_start = chunk_end + timedelta(days=1)
+        return later
+
     async def _async_update_data(self) -> KretaCoordinatorData:
         """Fetch and normalize Kreta data."""
         lookahead_weeks = self.config_entry.options.get(
@@ -373,9 +403,7 @@ class KretaDataUpdateCoordinator(DataUpdateCoordinator[KretaCoordinatorData]):
             profile = await self.client.async_get_student_profile()
             lessons = await self.client.async_get_lessons(week_start, week_end)
             tests = await self.client.async_get_announced_tests(week_start, week_end)
-            all_homework = await self.client.async_get_homework(
-                week_start, week_end + timedelta(days=HOMEWORK_EXTRA_DAYS)
-            )
+            homework = await self.client.async_get_homework(week_start, week_end)
             # Fetch the whole school year once: the full set feeds the subject
             # averages, while the exposed grade list keeps its existing window.
             year_grades = await self.client.async_get_grades(
@@ -395,10 +423,9 @@ class KretaDataUpdateCoordinator(DataUpdateCoordinator[KretaCoordinatorData]):
             self.last_error_time = dt_util.utcnow()
             raise UpdateFailed(str(err)) from err
 
+        all_homework = homework + await self._async_get_later_homework(week_end, homework)
         merged_events = merge_lessons_and_tests(lessons, tests)
         link_homework_to_lessons(all_homework, lessons)
-        # Existing homework sensors keep their original window.
-        homework = [item for item in all_homework if item.due_date <= week_end]
 
         _LOGGER.info(
             "Kreta data refreshed: %d lessons, %d announced tests → %d calendar events",

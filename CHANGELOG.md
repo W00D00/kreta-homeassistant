@@ -2,6 +2,15 @@
 
 All notable changes to this project will be documented in this file.
 
+## 2026.12.04.3
+
+### Fixed
+
+- Setup failed with HTTP 400 because Kreta rejects long date ranges on
+  `HaziFeladatok`. The main homework window is fetched as before; the extra
+  4-week deadline horizon is now fetched in 7-day chunks, and a failing
+  chunk is skipped instead of failing the refresh.
+
 ## 2026.12.04.2
 
 ### Added

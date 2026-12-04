@@ -301,19 +301,26 @@ async def test_coordinator_update_data_success(hass) -> None:
     client.async_get_lessons = AsyncMock(return_value=[_lesson("math-1", "Matematika", datetime(2026, 4, 27, 8, 0, tzinfo=TZ), datetime(2026, 4, 27, 8, 45, tzinfo=TZ), 1)])
     client.async_get_announced_tests = AsyncMock(return_value=[])
     client.async_get_homework = AsyncMock(
-        return_value=[
-            HomeworkItem(
-                subject_name="Matematika",
-                description="Peldak megoldasa",
-                due_date=date(2026, 4, 28),
-                assigned_date=date(2026, 4, 25),
-            ),
-            HomeworkItem(
-                subject_name="Matematika",
-                description="Projektmunka",
-                due_date=date(2026, 5, 25),
-                assigned_date=date(2026, 4, 29),
-            ),
+        side_effect=[
+            [
+                HomeworkItem(
+                    subject_name="Matematika",
+                    description="Peldak megoldasa",
+                    due_date=date(2026, 4, 28),
+                    assigned_date=date(2026, 4, 25),
+                )
+            ],
+            [],
+            KretaApiError("Kreta request failed (400)"),
+            [
+                HomeworkItem(
+                    subject_name="Matematika",
+                    description="Projektmunka",
+                    due_date=date(2026, 5, 25),
+                    assigned_date=date(2026, 4, 29),
+                )
+            ],
+            [],
         ]
     )
     client.async_get_grades = AsyncMock(
@@ -375,7 +382,15 @@ async def test_coordinator_update_data_success(hass) -> None:
     assert "Peldak" in data.homework_json
     assert "Projektmunka" not in data.homework_json
     # Homework is fetched with a longer deadline horizon for the daily view.
-    assert client.async_get_homework.await_args.args == (date(2026, 4, 27), date(2026, 6, 7))
+    # The main window is fetched as before, the later horizon in 7-day
+    # chunks, and a failing chunk is skipped.
+    assert [call.args for call in client.async_get_homework.await_args_list] == [
+        (date(2026, 4, 27), date(2026, 5, 10)),
+        (date(2026, 5, 11), date(2026, 5, 17)),
+        (date(2026, 5, 18), date(2026, 5, 24)),
+        (date(2026, 5, 25), date(2026, 5, 31)),
+        (date(2026, 6, 1), date(2026, 6, 7)),
+    ]
     assert len(data.all_homework) == 2
     assert len(data.school_year_calendar) == 1
     assert "Utolso tanitasi nap" in data.school_year_json
