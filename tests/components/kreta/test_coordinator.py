@@ -307,7 +307,13 @@ async def test_coordinator_update_data_success(hass) -> None:
                 description="Peldak megoldasa",
                 due_date=date(2026, 4, 28),
                 assigned_date=date(2026, 4, 25),
-            )
+            ),
+            HomeworkItem(
+                subject_name="Matematika",
+                description="Projektmunka",
+                due_date=date(2026, 5, 25),
+                assigned_date=date(2026, 4, 29),
+            ),
         ]
     )
     client.async_get_grades = AsyncMock(
@@ -367,6 +373,10 @@ async def test_coordinator_update_data_success(hass) -> None:
     assert "Matematika" in data.grades_json
     assert len(data.homework) == 1
     assert "Peldak" in data.homework_json
+    assert "Projektmunka" not in data.homework_json
+    # Homework is fetched with a longer deadline horizon for the daily view.
+    assert client.async_get_homework.await_args.args == (date(2026, 4, 27), date(2026, 6, 7))
+    assert len(data.all_homework) == 2
     assert len(data.school_year_calendar) == 1
     assert "Utolso tanitasi nap" in data.school_year_json
 
@@ -528,3 +538,21 @@ async def test_coordinator_clears_error_info_on_success(hass) -> None:
     assert coordinator.last_error_message is None
     assert coordinator.last_error_time is None
 
+
+
+def test_next_school_day_falls_back_to_next_weekday() -> None:
+    """Without later lessons, the next school day skips the weekend."""
+    from custom_components.kreta.coordinator import next_school_day
+
+    friday = date(2026, 12, 4)
+    assert next_school_day([], friday) == date(2026, 12, 7)
+    assert next_school_day([], date(2026, 12, 1)) == date(2026, 12, 2)
+
+
+def test_homework_plain_text_strips_html() -> None:
+    """Homework descriptions should lose HTML markup and empty lines."""
+    from custom_components.kreta.coordinator import homework_plain_text
+
+    raw = "<p>Tk.: 32-39. oldal. </p><p>A táblázatot tudni!</p><p><br /></p>"
+    assert homework_plain_text(raw) == "Tk.: 32-39. oldal.\nA táblázatot tudni!"
+    assert homework_plain_text(None) == ""

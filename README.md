@@ -23,6 +23,7 @@ Az integráció célja, hogy a napi iskolai információk egyszerűbben jelenjen
 - tantárgyi átlagok: a `Grades JSON` szenzor `subject_averages` mezője tantárgyanként tartalmazza a tanév eleje (szeptember 1.) óta kapott évközi jegyek súlyozott átlagát (`average`) és a jegyek számát (`grade_count`), a Kréta alkalmazásban látható átlaghoz hasonlóan; a félévi és év végi jegyek, valamint a nem osztályzat típusú értékelések nem számítanak bele. Az egyes jegyek is tartalmazzák a számértéket (`numeric_value`), a súlyt (`weight_percent`), valamint a típus- és értékfajta-kódot (`type_code`, `value_type`)
 - házi feladatok: `Homework JSON` szenzor (alapértelmezésben kikapcsolva) a teljes lekérdezett adatokkal, valamint egy bekapcsolt `Upcoming Homework` darabszám-szenzor
 - óratéma és házi feladat–óra kapcsolat: a `Timetable JSON` órái tartalmazzák az óra témáját (`topic`), a tanár nevét (`teacher_name`) és az órához rögzített házi feladat azonosítóját (`homework_uid`); a `Homework JSON` tételei pedig az azonosítót (`uid`), a rögzítő tanárt (`teacher_name`), valamint azt, hogy melyik napon és hányadik órán adták fel (`lesson_date`, `lesson_index`). Az óratéma a naptári bejegyzés leírásában is megjelenik
+- napi házi feladat összesítő: a `Homework Today` és a `Homework Next School Day` szenzor egy helyen mutatja, milyen házit kapott a gyerek az adott napon (`given`) és mit kell arra a napra megcsinálni (`due`). Az állapot a két listában szereplő házik száma; a `date` attribútum a nap, a tételek `text` mezője a HTML nélküli leírás. A következő tanítási nap az órarend alapján számolódik (pénteken ez a hétfő)
 - tanév rendje: `School Year Calendar JSON` szenzor (alapértelmezésben kikapcsolva) a teljes naptári adatokkal, valamint egy bekapcsolt `Next School Year Event` szenzor a következő tanévi eseménnyel
 - `Profile` szenzor (alapértelmezésben bekapcsolva): állapotként a tanuló nevét mutatja, attribútumban a többi profiladatot (oktatási azonosító, osztály neve, osztályfőnök neve, iskola neve stb.), ha az e-Kréta visszaadja ezeket. Az érzékeny mezők (édesanya neve, születési adatok, telefonszám, e-mail cím) ki vannak zárva az előzményekből (recorder), de futásidőben elérhetők maradnak automatizálásokhoz és sablonokhoz
 
@@ -62,6 +63,31 @@ Ha több gyermekhez több Kreta-hozzáférésed van, minden tanulóhoz külön i
 - A **Frissítési állapot** szenzor (diagnosztika) jelzi az utolsó frissítés sikerességét (`ok` / `error`), és attribútumaiban tartalmazza a hibaüzenetet, a hiba időpontját, valamint az utolsó sikeres frissítés adatait.
 - A **Refresh** gomb (diagnosztika) azonnali adatfrissítést indít.
 - Az adatok a beállított frissítési időköz szerint frissülnek, valamint automatikusan minden éjfél után (00:00:30), hogy a napi adatok mindig naprakészek legyenek.
+
+### Dashboard kártya a napi házikhoz
+
+```yaml
+type: markdown
+title: Házi feladatok
+content: >-
+  {% for e in ['sensor.SZENZOR_homework_today',
+               'sensor.SZENZOR_homework_next_school_day'] %}
+  {% set a = states[e].attributes if states[e] else {} %}
+  ### {{ a.date | default('') }}
+
+  **Mára kell:** {% if not a.due %}nincs{% endif %}
+  {% for h in a.due | default([]) %}
+  - **{{ h.subject_name }}:** {{ h.text | replace('\n', ' ') }}
+  {% endfor %}
+
+  **Ma kapta:** {% if not a.given %}nincs{% endif %}
+  {% for h in a.given | default([]) %}
+  - **{{ h.subject_name }}** ({{ h.due_date }}-ra): {{ h.text | replace('\n', ' ') }}
+  {% endfor %}
+  {% endfor %}
+```
+
+A `SZENZOR` helyére a saját entitásazonosítód előtagja kerül.
 
 ## Jogi megjegyzés
 
