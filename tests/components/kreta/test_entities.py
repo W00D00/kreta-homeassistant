@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from unittest.mock import AsyncMock, patch
 from zoneinfo import ZoneInfo
@@ -47,6 +47,7 @@ from custom_components.kreta.const import (
     DOMAIN,
 )
 from custom_components.kreta.sensor import (
+    KretaDailyHomeworkSensor,
     KretaCompactJsonSensor,
     KretaGradesJsonSensor,
     KretaHomeworkJsonSensor,
@@ -83,6 +84,7 @@ class DummyCoordinatorData:
     school_year_calendar: list[SchoolYearMilestone]
     school_year_json: str
     last_success: datetime
+    all_homework: list[HomeworkItem] = field(default_factory=list)
 
 
 @dataclass
@@ -484,8 +486,8 @@ async def test_button_setup_adds_entity(hass) -> None:
     assert isinstance(added[0], KretaRefreshButton)
 
 
-async def test_sensor_setup_adds_eleven_entities(hass) -> None:
-    """Sensor setup should register all eleven sensor entities."""
+async def test_sensor_setup_adds_all_entities(hass) -> None:
+    """Sensor setup should register every sensor entity."""
     now = datetime.now(TZ)
     entry = MockConfigEntry(domain=DOMAIN, title="Student One (school01)", data={})
     runtime = _runtime(entry, [_event(now, "Matematika")])
@@ -494,7 +496,7 @@ async def test_sensor_setup_adds_eleven_entities(hass) -> None:
 
     await async_setup_sensor_entry(hass, entry, added.extend)
 
-    assert len(added) == 11
+    assert len(added) == 13
     entity_types = {type(e) for e in added}
     assert KretaJsonSensor in entity_types
     assert KretaCompactJsonSensor in entity_types
@@ -507,6 +509,7 @@ async def test_sensor_setup_adds_eleven_entities(hass) -> None:
     assert KretaSchoolYearJsonSensor in entity_types
     assert KretaNextSchoolEventSensor in entity_types
     assert KretaProfileSensor in entity_types
+    assert KretaDailyHomeworkSensor in entity_types
 
 
 async def test_compact_json_sensor_exposes_days_attribute() -> None:
@@ -737,5 +740,66 @@ async def test_profile_sensor_handles_missing_data() -> None:
     runtime = KretaRuntimeData(client=None, coordinator=DummyCoordinator(data=None))  # type: ignore[arg-type]
     entity = KretaProfileSensor(entry, runtime)
 
+    assert entity.native_value is None
+    assert entity.extra_state_attributes == {}
+
+
+def _daily_runtime(entry: MockConfigEntry, now: datetime) -> KretaRuntimeData:
+    today = now.date()
+    runtime = _runtime(entry, [_event(now, "Matematika"), _event(now + timedelta(days=3), "Angol")])
+    runtime.coordinator.data.all_homework = [
+        HomeworkItem(
+            subject_name="Angol nyelv",
+            description="<p>Szavak&nbsp;tanulasa</p><p>Mf. 38</p>",
+            due_date=today,
+            assigned_date=today - timedelta(days=2),
+            uid="1",
+        ),
+        HomeworkItem(
+            subject_name="Matematika",
+            description="Peldak",
+            due_date=today + timedelta(days=3),
+            assigned_date=today,
+            uid="2",
+            lesson_date=today,
+        ),
+    ]
+    return runtime
+
+
+async def test_daily_homework_sensor_today_lists_given_and_due() -> None:
+    """Homework Today should list homework given today and homework due today."""
+    now = datetime.now(TZ)
+    entry = MockConfigEntry(domain=DOMAIN, title="Student One (school01)", data={})
+    entity = KretaDailyHomeworkSensor(entry, _daily_runtime(entry, now), next_day=False)
+
+    attrs = entity.extra_state_attributes
+    assert entity.native_value == 2
+    assert attrs["date"] == now.date().isoformat()
+    assert [item["uid"] for item in attrs["given"]] == ["2"]
+    assert [item["uid"] for item in attrs["due"]] == ["1"]
+    assert attrs["due"][0]["text"] == "Szavak tanulasa\nMf. 38"
+    assert entity.unique_id.endswith("_homework_today")
+
+
+async def test_daily_homework_sensor_next_school_day_uses_timetable() -> None:
+    """Homework Next School Day should pick the next day with a lesson."""
+    now = datetime.now(TZ)
+    entry = MockConfigEntry(domain=DOMAIN, title="Student One (school01)", data={})
+    entity = KretaDailyHomeworkSensor(entry, _daily_runtime(entry, now), next_day=True)
+
+    attrs = entity.extra_state_attributes
+    assert attrs["date"] == (now.date() + timedelta(days=3)).isoformat()
+    assert attrs["given_count"] == 0
+    assert [item["uid"] for item in attrs["due"]] == ["2"]
+    assert entity.native_value == 1
+
+
+async def test_daily_homework_sensor_handles_missing_data() -> None:
+    """Daily homework sensor should be empty without coordinator data."""
+    entry = MockConfigEntry(domain=DOMAIN, title="Student One (school01)", data={})
+    runtime = _runtime(entry, [_event(datetime.now(TZ), "Matematika")])
+    runtime.coordinator.data = None
+    entity = KretaDailyHomeworkSensor(entry, runtime, next_day=False)
     assert entity.native_value is None
     assert entity.extra_state_attributes == {}

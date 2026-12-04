@@ -8,8 +8,9 @@ from typing import Any
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.event import async_track_time_change
 from homeassistant.util import dt as dt_util
 
 from . import KretaRuntimeData
@@ -27,6 +28,7 @@ from .const import (
     ATTR_SCHOOL_YEAR_JSON,
     DOMAIN,
 )
+from .coordinator import homework_for_day, next_school_day
 from .entity import KretaEntity
 
 
@@ -49,6 +51,8 @@ async def async_setup_entry(
         KretaSchoolYearJsonSensor(entry, runtime_data),
         KretaNextSchoolEventSensor(entry, runtime_data),
         KretaProfileSensor(entry, runtime_data),
+        KretaDailyHomeworkSensor(entry, runtime_data, next_day=False),
+        KretaDailyHomeworkSensor(entry, runtime_data, next_day=True),
     ])
 
 
@@ -400,3 +404,63 @@ class KretaProfileSensor(KretaEntity, SensorEntity):
         attrs = self.coordinator.data.profile.as_dict()
         attrs.pop("student_name", None)
         return attrs
+
+
+class KretaDailyHomeworkSensor(KretaEntity, SensorEntity):
+    """Homework given on a day and homework due on that day, in one place.
+
+    One instance covers today, the other the next school day (the next day
+    with a lesson in the timetable). The state is the number of distinct
+    homework items in either list; ``given`` and ``due`` hold the items.
+    """
+
+    _attr_icon = "mdi:notebook-check"
+    _attr_native_unit_of_measurement = "items"
+
+    def __init__(
+        self, entry: ConfigEntry, runtime_data: KretaRuntimeData, *, next_day: bool
+    ) -> None:
+        """Initialize the sensor."""
+        super().__init__(entry, runtime_data)
+        self._next_day = next_day
+        if next_day:
+            self._attr_unique_id = f"{entry.entry_id}_homework_next_school_day"
+            self._attr_name = "Homework Next School Day"
+        else:
+            self._attr_unique_id = f"{entry.entry_id}_homework_today"
+            self._attr_name = "Homework Today"
+
+    async def async_added_to_hass(self) -> None:
+        """Refresh the day shown right after midnight."""
+        await super().async_added_to_hass()
+
+        @callback
+        def _midnight(_now: datetime) -> None:
+            self.async_write_ha_state()
+
+        self.async_on_remove(
+            async_track_time_change(self.hass, _midnight, hour=0, minute=0, second=5)
+        )
+
+    def _summary(self) -> dict[str, Any] | None:
+        data = self.coordinator.data
+        if data is None:
+            return None
+        today = dt_util.now().date()
+        day = next_school_day(data.events, today) if self._next_day else today
+        homework = data.all_homework or data.homework
+        return homework_for_day(homework, day)
+
+    @property
+    def native_value(self) -> int | None:
+        """Return how many homework items were given on or are due that day."""
+        summary = self._summary()
+        if summary is None:
+            return None
+        uids = {item["uid"] or id(item) for item in summary["given"] + summary["due"]}
+        return len(uids)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return the day and its given / due homework lists."""
+        return self._summary() or {}

@@ -2,6 +2,21 @@
 
 All notable changes to this project will be documented in this file.
 
+## 2026.12.04.2
+
+### Added
+
+- **Daily homework summary.** New `Homework Today` and
+  `Homework Next School Day` sensors show, for one day, the homework given
+  on that day (`given`) and the homework due on that day (`due`). The state
+  is the number of distinct items in the two lists; attributes are `date`,
+  `given`, `due`, `given_count` and `due_count`. Each item also has `text`,
+  the description without HTML. The next school day is the next day with a
+  lesson in the timetable (falls back to the next weekday).
+- Homework is now fetched with deadlines up to 4 weeks past the timetable
+  window, so homework given today with a far-off deadline is not missed. The
+  existing `Homework JSON` and `Upcoming Homework` sensors keep their window.
+
 ## 2026.12.04.1
 
 ### Added

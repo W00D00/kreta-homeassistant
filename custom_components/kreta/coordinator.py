@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import html
 import json
 import logging
+import re
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
@@ -56,6 +58,71 @@ class KretaCoordinatorData:
     school_year_json: str
     last_success: datetime
     subject_averages: list[dict] = field(default_factory=list)
+    # Homework fetched with a longer due-date horizon, so items assigned
+    # today with a far-off deadline still show up in the daily summary.
+    all_homework: list[HomeworkItem] = field(default_factory=list)
+
+
+# Extra days past the timetable window to look for homework deadlines.
+HOMEWORK_EXTRA_DAYS = 28
+
+_HTML_TAG_RE = re.compile(r"<[^>]+>")
+
+
+def homework_plain_text(description: str | None) -> str:
+    """Return a homework description with HTML tags removed."""
+    if not description:
+        return ""
+    text = re.sub(r"<br\s*/?>|</p>", "\n", description, flags=re.IGNORECASE)
+    text = html.unescape(_HTML_TAG_RE.sub("", text)).replace("\xa0", " ")
+    lines = [line.strip() for line in text.splitlines()]
+    return "\n".join(line for line in lines if line)
+
+
+def homework_assigned_on(item: HomeworkItem) -> date | None:
+    """Return the school day a homework item was given on."""
+    return item.lesson_date or item.assigned_date
+
+
+def _daily_homework_dict(item: HomeworkItem) -> dict:
+    data = item.as_dict()
+    data["text"] = homework_plain_text(item.description)
+    return data
+
+
+def homework_for_day(homework: list[HomeworkItem], day: date) -> dict:
+    """Split homework into what was given on ``day`` and what is due on it."""
+    given = [item for item in homework if homework_assigned_on(item) == day]
+    due = [item for item in homework if item.due_date == day]
+    given.sort(key=lambda item: (item.lesson_index or 99, item.subject_name))
+    due.sort(key=lambda item: item.subject_name)
+    return {
+        "date": day.isoformat(),
+        "given_count": len(given),
+        "due_count": len(due),
+        "given": [_daily_homework_dict(item) for item in given],
+        "due": [_daily_homework_dict(item) for item in due],
+    }
+
+
+def next_school_day(events: list[MergedCalendarEvent], after: date) -> date:
+    """Return the first day after ``after`` that has a lesson.
+
+    Falls back to the next weekday when the timetable has no later lesson.
+    """
+    lesson_days = sorted(
+        {
+            event.start.date()
+            for event in events
+            if event.source != "exam_only" and event.start.date() > after
+        }
+    )
+    if lesson_days:
+        return lesson_days[0]
+    day = after + timedelta(days=1)
+    while day.weekday() >= 5:
+        day += timedelta(days=1)
+    return day
 
 
 # Grade types that are final marks, not part of the running subject average.
@@ -306,7 +373,9 @@ class KretaDataUpdateCoordinator(DataUpdateCoordinator[KretaCoordinatorData]):
             profile = await self.client.async_get_student_profile()
             lessons = await self.client.async_get_lessons(week_start, week_end)
             tests = await self.client.async_get_announced_tests(week_start, week_end)
-            homework = await self.client.async_get_homework(week_start, week_end)
+            all_homework = await self.client.async_get_homework(
+                week_start, week_end + timedelta(days=HOMEWORK_EXTRA_DAYS)
+            )
             # Fetch the whole school year once: the full set feeds the subject
             # averages, while the exposed grade list keeps its existing window.
             year_grades = await self.client.async_get_grades(
@@ -327,7 +396,9 @@ class KretaDataUpdateCoordinator(DataUpdateCoordinator[KretaCoordinatorData]):
             raise UpdateFailed(str(err)) from err
 
         merged_events = merge_lessons_and_tests(lessons, tests)
-        link_homework_to_lessons(homework, lessons)
+        link_homework_to_lessons(all_homework, lessons)
+        # Existing homework sensors keep their original window.
+        homework = [item for item in all_homework if item.due_date <= week_end]
 
         _LOGGER.info(
             "Kreta data refreshed: %d lessons, %d announced tests → %d calendar events",
@@ -400,4 +471,5 @@ class KretaDataUpdateCoordinator(DataUpdateCoordinator[KretaCoordinatorData]):
             school_year_json=json.dumps(school_year_payload, ensure_ascii=False, separators=(",", ":")),
             last_success=dt_util.utcnow(),
             subject_averages=subject_averages,
+            all_homework=all_homework,
         )
