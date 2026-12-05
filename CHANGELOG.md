@@ -2,6 +2,24 @@
 
 All notable changes to this project will be documented in this file.
 
+## 2026.12.05.1
+
+### Added
+
+- **Two weeks of history.** Lessons, announced tests and homework from the
+  14 days before the current week are now fetched as well (in 7-day chunks,
+  best effort: a failing chunk is skipped). The timetable, calendar and
+  homework JSON start 14 days earlier, so a dashboard can page back and show
+  what happened in earlier lessons (lesson `topic`).
+- **Whole-year grades in `Grades JSON`.** The `grades` list now holds every
+  grade since the start of the school year, like the Kreta app. The sensor
+  states (`Grades JSON`, `New Grades`) keep counting the shorter recent window.
+
+### Fixed
+
+- Daily homework tests used the Budapest clock while the sensor uses Home
+  Assistant's, so they failed early in the morning.
+
 ## 2026.12.04.3
 
 ### Fixed

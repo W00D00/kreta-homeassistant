@@ -298,7 +298,11 @@ async def test_coordinator_update_data_success(hass) -> None:
     client.async_get_student_profile = AsyncMock(
         return_value=type("Profile", (), {"as_dict": lambda self: {"student_name": "Student One"}})()
     )
-    client.async_get_lessons = AsyncMock(return_value=[_lesson("math-1", "Matematika", datetime(2026, 4, 27, 8, 0, tzinfo=TZ), datetime(2026, 4, 27, 8, 45, tzinfo=TZ), 1)])
+    current_lesson = _lesson("math-1", "Matematika", datetime(2026, 4, 27, 8, 0, tzinfo=TZ), datetime(2026, 4, 27, 8, 45, tzinfo=TZ), 1)
+    past_lesson = _lesson("math-0", "Matematika", datetime(2026, 4, 20, 8, 0, tzinfo=TZ), datetime(2026, 4, 20, 8, 45, tzinfo=TZ), 1)
+    client.async_get_lessons = AsyncMock(
+        side_effect=[[current_lesson], KretaApiError("Kreta request failed (400)"), [past_lesson]]
+    )
     client.async_get_announced_tests = AsyncMock(return_value=[])
     client.async_get_homework = AsyncMock(
         side_effect=[
@@ -308,6 +312,15 @@ async def test_coordinator_update_data_success(hass) -> None:
                     description="Peldak megoldasa",
                     due_date=date(2026, 4, 28),
                     assigned_date=date(2026, 4, 25),
+                )
+            ],
+            [],
+            [
+                HomeworkItem(
+                    subject_name="Matematika",
+                    description="Regi feladat",
+                    due_date=date(2026, 4, 21),
+                    assigned_date=date(2026, 4, 17),
                 )
             ],
             [],
@@ -363,8 +376,11 @@ async def test_coordinator_update_data_success(hass) -> None:
 
     # Grades are fetched from the start of the school year in one call ...
     assert client.async_get_grades.await_args.args == (date(2025, 9, 1), date(2026, 5, 10))
-    # ... but the exposed grade list keeps the existing lookahead window,
+    # ... but the grade count keeps the existing lookahead window,
     assert [grade.grade_date for grade in data.grades] == [date(2026, 4, 20)]
+    # while the JSON list holds the whole school year.
+    assert '"grade_date":"2026-01-15"' in data.grades_json
+    assert '"range_start":"2025-09-01"' in data.grades_json
     # while the subject average uses the whole school year, weighted.
     assert data.subject_averages == [
         {"subject_name": "Matematika", "average": 3.67, "grade_count": 2}
@@ -373,7 +389,15 @@ async def test_coordinator_update_data_success(hass) -> None:
     assert '"average":3.67' in data.grades_json
 
     assert data.profile.as_dict()["student_name"] == "Student One"
-    assert data.lessons_count == 1
+    # Two weeks of history are fetched in 7-day chunks, best effort.
+    assert [call.args for call in client.async_get_lessons.await_args_list] == [
+        (date(2026, 4, 27), date(2026, 5, 10)),
+        (date(2026, 4, 13), date(2026, 4, 19)),
+        (date(2026, 4, 20), date(2026, 4, 26)),
+    ]
+    assert data.lessons_count == 2
+    assert data.range_start.date() == date(2026, 4, 13)
+    assert "Regi feladat" in data.homework_json
     assert "counts" in data.payload_json
     assert "days" in data.compact_payload_json
     assert len(data.grades) == 1
@@ -386,12 +410,14 @@ async def test_coordinator_update_data_success(hass) -> None:
     # chunks, and a failing chunk is skipped.
     assert [call.args for call in client.async_get_homework.await_args_list] == [
         (date(2026, 4, 27), date(2026, 5, 10)),
+        (date(2026, 4, 13), date(2026, 4, 19)),
+        (date(2026, 4, 20), date(2026, 4, 26)),
         (date(2026, 5, 11), date(2026, 5, 17)),
         (date(2026, 5, 18), date(2026, 5, 24)),
         (date(2026, 5, 25), date(2026, 5, 31)),
         (date(2026, 6, 1), date(2026, 6, 7)),
     ]
-    assert len(data.all_homework) == 2
+    assert len(data.all_homework) == 3
     assert len(data.school_year_calendar) == 1
     assert "Utolso tanitasi nap" in data.school_year_json
 
