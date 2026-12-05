@@ -66,6 +66,10 @@ class KretaCoordinatorData:
 # Extra days past the timetable window to look for homework deadlines.
 HOMEWORK_EXTRA_DAYS = 28
 HOMEWORK_CHUNK_DAYS = 7
+# Days before the current week whose lessons, tests and homework are kept, so
+# the dashboard can page back and show what happened in earlier lessons.
+HISTORY_DAYS = 14
+HISTORY_CHUNK_DAYS = 7
 
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
 
@@ -372,6 +376,41 @@ class KretaDataUpdateCoordinator(DataUpdateCoordinator[KretaCoordinatorData]):
             chunk_start = chunk_end + timedelta(days=1)
         return later
 
+    async def _async_get_history(
+        self, history_start: date, week_start: date
+    ) -> tuple[list[MergedCalendarEvent], list[AnnouncedTest], list[HomeworkItem]]:
+        """Fetch lessons, tests and homework before the current week, best effort.
+
+        The range is fetched in short chunks and a failing request is skipped,
+        so the past days never break the refresh of the current window.
+        """
+        lessons: list[MergedCalendarEvent] = []
+        tests: list[AnnouncedTest] = []
+        homework: list[HomeworkItem] = []
+        chunk_start = history_start
+        while chunk_start < week_start:
+            chunk_end = min(
+                chunk_start + timedelta(days=HISTORY_CHUNK_DAYS - 1),
+                week_start - timedelta(days=1),
+            )
+            for target, fetch in (
+                (lessons, self.client.async_get_lessons),
+                (tests, self.client.async_get_announced_tests),
+                (homework, self.client.async_get_homework),
+            ):
+                try:
+                    target.extend(await fetch(chunk_start, chunk_end))
+                except KretaApiError as err:
+                    _LOGGER.debug(
+                        "Skipping history %s %s → %s: %s",
+                        getattr(fetch, "__name__", "request"),
+                        chunk_start,
+                        chunk_end,
+                        err,
+                    )
+            chunk_start = chunk_end + timedelta(days=1)
+        return lessons, tests, homework
+
     async def _async_update_data(self) -> KretaCoordinatorData:
         """Fetch and normalize Kreta data."""
         lookahead_weeks = self.config_entry.options.get(
@@ -381,8 +420,9 @@ class KretaDataUpdateCoordinator(DataUpdateCoordinator[KretaCoordinatorData]):
 
         week_start = _start_of_current_week()
         week_end = week_start + timedelta(weeks=lookahead_weeks) - timedelta(days=1)
+        history_start = week_start - timedelta(days=HISTORY_DAYS)
         range_start = dt_util.as_local(
-            datetime.combine(week_start, time.min, tzinfo=dt_util.DEFAULT_TIME_ZONE)
+            datetime.combine(history_start, time.min, tzinfo=dt_util.DEFAULT_TIME_ZONE)
         )
         range_end = dt_util.as_local(
             datetime.combine(week_end, time.max, tzinfo=dt_util.DEFAULT_TIME_ZONE)
@@ -423,7 +463,22 @@ class KretaDataUpdateCoordinator(DataUpdateCoordinator[KretaCoordinatorData]):
             self.last_error_time = dt_util.utcnow()
             raise UpdateFailed(str(err)) from err
 
-        all_homework = homework + await self._async_get_later_homework(week_end, homework)
+        past_lessons, past_tests, past_homework = await self._async_get_history(
+            history_start, week_start
+        )
+        known_uids = {item.uid for item in homework if item.uid}
+        past_homework = [
+            item
+            for item in past_homework
+            if not (item.uid and item.uid in known_uids) and item.due_date < week_start
+        ]
+        lessons = past_lessons + lessons
+        tests = past_tests + tests
+        all_homework = (
+            past_homework
+            + homework
+            + await self._async_get_later_homework(week_end, homework)
+        )
         merged_events = merge_lessons_and_tests(lessons, tests)
         link_homework_to_lessons(all_homework, lessons)
 
@@ -463,17 +518,22 @@ class KretaDataUpdateCoordinator(DataUpdateCoordinator[KretaCoordinatorData]):
         subject_averages = compute_subject_averages(
             [grade for grade in year_grades if grade.grade_date >= year_start]
         )
+        # The JSON list holds the whole school year (like the Kreta app); the
+        # grade count sensors keep the shorter recent window.
+        json_grades_start = min(year_start, grades_start)
         grades_payload = {
-            "range_start": grades_start.isoformat(),
+            "range_start": json_grades_start.isoformat(),
             "range_end": week_end.isoformat(),
-            "grades": [grade.as_dict() for grade in grades],
+            "grades": [
+                grade.as_dict() for grade in year_grades if grade.grade_date >= json_grades_start
+            ],
             "averages_since": year_start.isoformat(),
             "subject_averages": subject_averages,
         }
         homework_payload = {
-            "range_start": week_start.isoformat(),
+            "range_start": history_start.isoformat(),
             "range_end": week_end.isoformat(),
-            "homework": [item.as_dict() for item in homework],
+            "homework": [item.as_dict() for item in past_homework + homework],
         }
         school_year_payload = {
             "milestones": [milestone.as_dict() for milestone in school_year_calendar],

@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, patch
 from zoneinfo import ZoneInfo
 
 from homeassistant.config_entries import ConfigEntryState
+from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.kreta import KretaRuntimeData, async_setup, async_unload_entry
@@ -769,7 +770,7 @@ def _daily_runtime(entry: MockConfigEntry, now: datetime) -> KretaRuntimeData:
 
 async def test_daily_homework_sensor_today_lists_given_and_due() -> None:
     """Homework Today should list homework given today and homework due today."""
-    now = datetime.now(TZ)
+    now = dt_util.now()  # same clock and zone as the sensor
     entry = MockConfigEntry(domain=DOMAIN, title="Student One (school01)", data={})
     entity = KretaDailyHomeworkSensor(entry, _daily_runtime(entry, now), next_day=False)
 
@@ -784,7 +785,7 @@ async def test_daily_homework_sensor_today_lists_given_and_due() -> None:
 
 async def test_daily_homework_sensor_next_school_day_uses_timetable() -> None:
     """Homework Next School Day should pick the next day with a lesson."""
-    now = datetime.now(TZ)
+    now = dt_util.now()  # same clock and zone as the sensor
     entry = MockConfigEntry(domain=DOMAIN, title="Student One (school01)", data={})
     entity = KretaDailyHomeworkSensor(entry, _daily_runtime(entry, now), next_day=True)
 
